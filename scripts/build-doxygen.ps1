@@ -5,6 +5,8 @@ param(
     [string]$WarningLogPath,
     [string]$WarningReportPath,
     [string]$DoxygenExecutable = "doxygen",
+    # Libraries root to document; defaults to src/Libraries of this checkout.
+    [string]$LibrariesPath,
     [switch]$Clean
 )
 
@@ -206,27 +208,44 @@ if (-not $WarningReportPath) {
 }
 
 # TC4x uses a flat Libraries layout: src/Libraries/{iLLD/TC4xx, Infra, Service}
-$librariesPath = Join-Path $repoRoot "src/Libraries"
-if (-not (Test-Path -LiteralPath $librariesPath)) {
-    throw "Libraries root not found: $librariesPath"
+if (-not $LibrariesPath) {
+    $LibrariesPath = Join-Path $repoRoot "src/Libraries"
 }
 
-$lldPath     = Join-Path $librariesPath "iLLD/TC4xx"
-$infraPath   = Join-Path $librariesPath "Infra"
-$servicePath = Join-Path $librariesPath "Service"
+if (-not (Test-Path -LiteralPath $LibrariesPath)) {
+    throw "Libraries root not found: $LibrariesPath"
+}
+
+$LibrariesPath = (Resolve-Path -LiteralPath $LibrariesPath).ProviderPath
+$lldPath     = Join-Path $LibrariesPath "iLLD/TC4xx"
+$infraPath   = Join-Path $LibrariesPath "Infra"
+$servicePath = Join-Path $LibrariesPath "Service"
 
 if (-not (Test-Path -LiteralPath $lldPath)) {
     throw "No iLLD source found at $lldPath"
 }
 
-# Read version from IfxLldVersion.h
-$version = "V2.7.0"
-$versionHeaderPath = Join-Path $librariesPath "IfxLldVersion.h"
-if (Test-Path -LiteralPath $versionHeaderPath) {
-    $major = (Select-String -LiteralPath $versionHeaderPath -Pattern "IFX_LLD_VERSION_MAJOR\s+(\d+)" | Select-Object -First 1).Matches[0].Groups[1].Value
-    $minor = (Select-String -LiteralPath $versionHeaderPath -Pattern "IFX_LLD_VERSION_MINOR\s+(\d+)" | Select-Object -First 1).Matches[0].Groups[1].Value
-    $patch = (Select-String -LiteralPath $versionHeaderPath -Pattern "IFX_LLD_VERSION_PATCH\s+(\d+)" | Select-Object -First 1).Matches[0].Groups[1].Value
-    $version = "V$major.$minor.$patch"
+$versionHeaderPath = Join-Path $LibrariesPath "IfxLldVersion.h"
+if (-not (Test-Path -LiteralPath $versionHeaderPath)) {
+    throw "iLLD version header not found: $versionHeaderPath"
+}
+
+$versionParts = foreach ($versionPart in "MAJOR", "MINOR", "PATCH") {
+    $versionMatch = Select-String -LiteralPath $versionHeaderPath -Pattern "IFX_LLD_VERSION_$versionPart\s+(\d+)" | Select-Object -First 1
+    if (-not $versionMatch) {
+        throw "IFX_LLD_VERSION_$versionPart not found in $versionHeaderPath"
+    }
+
+    $versionMatch.Matches[0].Groups[1].Value
+}
+
+$version = "V" + ($versionParts -join ".")
+
+# Doxygen matches these against absolute paths, so the source root itself must not match any of them.
+$excludePatterns = @("*/.git/*", "*/build/*", "*/_Reg/*", "*/_RegInternal/*", "*/Sfr/*", "*/_PinMap/*", "*/Ap/*")
+$blockingPattern = $excludePatterns | Where-Object { "$(ConvertTo-DoxygenPath $lldPath)/" -like $_ } | Select-Object -First 1
+if ($blockingPattern) {
+    throw "Cannot document $lldPath because its path matches the Doxygen exclude pattern '$blockingPattern'; move the sources to another directory."
 }
 
 if ($Clean -and (Test-Path -LiteralPath $OutputDirectory)) {
@@ -246,24 +265,37 @@ $env:ILLD_DOXYGEN_DST      = ConvertTo-DoxygenPath $OutputDirectory
 $env:ILLD_DOXYGEN_WARN_LOG = ConvertTo-DoxygenPath $WarningLogPath
 $env:ILLD_DUT_SRC_FILES    = Join-DoxygenPathList $lldPaths
 $env:ILLD_EXCLUDE_DIR      = ""
-$env:ILLD_EXCLUDE_PATTERN  = "*/.git/* */build/* */_Reg/* */_RegInternal/* */Sfr/* */_PinMap/* */Ap/*"
+$env:ILLD_EXCLUDE_PATTERN  = $excludePatterns -join " "
 $env:ILLD_HAVE_DOT         = if (Get-Command dot -ErrorAction SilentlyContinue) { "YES" } else { "NO" }
 $env:ILLD_INFRA            = if ($infraPaths)   { Join-DoxygenPathList $infraPaths }   else { "" }
 $env:ILLD_LOGO             = ConvertTo-DoxygenPath ([System.IO.Path]::Combine($toolsDoxygenPath, "common", "images", "infineon_logo.png"))
 $env:ILLD_SRVSW            = if ($servicePaths) { Join-DoxygenPathList $servicePaths } else { "" }
 $env:ILLD_SSW              = ""
-$env:ILLD_STRIP_PATH       = ConvertTo-DoxygenPath $librariesPath
+$env:ILLD_STRIP_PATH       = ConvertTo-DoxygenPath $LibrariesPath
 $env:ILLD_VERSION          = $version
 $env:VERIF_DUT             = "TC4xx"
 $env:VERIF_LLD             = ConvertTo-DoxygenPath $lldPaths[0]
 
 $configPath = Join-Path $repoRoot "Doxyfile"
 Write-Host "Generating Doxygen documentation for TC4xx iLLD $version"
+Write-Host "Libraries root: $LibrariesPath"
 Write-Host "Using Doxygen config: $sharedConfigPath"
 Write-Host "Output directory: $OutputDirectory"
 Write-Host "Graphviz dot enabled: $env:ILLD_HAVE_DOT"
 
-& $DoxygenExecutable $configPath
+# The Doxyfile's @INCLUDE path is relative to the repository root.
+if (Test-Path -LiteralPath $DoxygenExecutable -PathType Leaf) {
+    $DoxygenExecutable = (Resolve-Path -LiteralPath $DoxygenExecutable).ProviderPath
+}
+
+Push-Location -LiteralPath $repoRoot
+try {
+    & $DoxygenExecutable $configPath
+}
+finally {
+    Pop-Location
+}
+
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
 }

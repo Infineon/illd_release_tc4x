@@ -250,7 +250,9 @@ body {
     background: var(--ifx-nav);
     border-right: 0;
     bottom: auto !important;
-    box-sizing: border-box;
+    /* navtree.js stores outerWidth minus the 6px splitter padding on every page load;
+       with border-box the stored tree width would shrink by 6px per page. */
+    box-sizing: content-box;
     left: 0 !important;
     overflow: hidden !important;
     padding: 0 6px 0 0 !important;

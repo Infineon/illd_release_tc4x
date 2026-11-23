@@ -17,11 +17,16 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    # Pinned so that a runner image update cannot silently change the Doxygen version
+    # (and with it the page layout); ubuntu-26.04 provides Doxygen 1.15.0.
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          # Release tags are needed to rebuild the documentation of earlier releases.
+          fetch-depth: 0
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
@@ -35,7 +40,7 @@ jobs:
         shell: pwsh
         run: ./scripts/build-doxygen.ps1 -OutputDirectory build/doxygen -Clean
 
-      - name: Prepare versioned Pages artifact
+      - name: Rebuild earlier releases and prepare versioned Pages artifact
         shell: pwsh
         run: ./scripts/prepare-doxygen-pages.ps1 -DoxygenHtmlDirectory build/doxygen/html -OutputDirectory build/pages
 
