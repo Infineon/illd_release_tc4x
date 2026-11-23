@@ -18,6 +18,10 @@ HTML_EXTRA_FILES       = $(CFG_PATH)/common/images/infineon_logo.png \
 						 $(CFG_PATH)/versions.json \
 						 $(CFG_PATH)/version-selector.js \
 						 $(CFG_PATH)/page-toc.js
+# infineon-modern.css is a light-only theme. Doxygen's default (AUTO_LIGHT) switches
+# Doxygen's own colors to dark when the OS prefers a dark theme, which clashes with it
+# (e.g. white-on-white search text, black search results and menus on white pages).
+HTML_COLORSTYLE        = LIGHT
 HTML_DYNAMIC_SECTIONS  = YES
 DISABLE_INDEX          = NO
 GENERATE_TREEVIEW      = YES
